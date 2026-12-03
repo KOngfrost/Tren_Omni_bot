@@ -275,6 +275,27 @@ def _validate_creator_permissions(
     return None
 
 
+def _resolve_target_department_id(
+    user: dict, raw_dept_id: object
+) -> tuple[int | None, str | None]:
+    """Определить отдел создаваемого администратора с проверкой прав доступа."""
+    raw_str = str(raw_dept_id).strip() if raw_dept_id is not None else ""
+    try:
+        dept_id = int(raw_str) if raw_str else None
+    except (TypeError, ValueError):
+        return None, "Некорректный идентификатор отдела"
+
+    if is_superadmin(user):
+        return dept_id, None
+
+    own_dept_id = user_get_department_id(user)
+    if own_dept_id is None:
+        return None, "У вашего аккаунта не указан отдел — создание администратора невозможно"
+    if dept_id is not None and dept_id != own_dept_id:
+        return None, "Администратор отдела может создавать администраторов только своего отдела"
+    return own_dept_id, None
+
+
 @router.post("/")
 async def add_admin(request: Request, user=Depends(require_auth)):
     """Добавление нового администратора (с VK ID или временного/QA с настраиваемым сроком).
@@ -305,10 +326,10 @@ async def add_admin(request: Request, user=Depends(require_auth)):
         request.session["flash_error"] = allowed_roles
         return RedirectResponse(url="/admin/admins/", status_code=302)
 
-    raw_dept_id = form.get("department_id")
-    dept_id = int(raw_dept_id) if raw_dept_id and str(raw_dept_id).strip() else None
-    if not is_superadmin(user):
-        dept_id = user_get_department_id(user)
+    dept_id, dept_error = _resolve_target_department_id(user, form.get("department_id"))
+    if dept_error:
+        request.session["flash_error"] = dept_error
+        return RedirectResponse(url="/admin/admins/", status_code=302)
 
     username = sanitize_html(str(form.get("username", "")).strip())
     password = str(form.get("password", "")).strip()

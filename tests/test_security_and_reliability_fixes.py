@@ -61,12 +61,18 @@ async def test_docker_exec_command_treats_403_as_failure():
 
 async def test_upload_photo_webp_raises_when_conversion_fails():
     """Если конвертация WebP в JPEG не удалась, сырой WebP не уходит в VK."""
-    fake_webp = b"RIFF\x00\x00\x00\x00WEBP" + b"\x00" * 16
+    import io
+
+    from PIL import Image
+
+    buf = io.BytesIO()
+    Image.new("RGB", (2, 2), color=(10, 20, 30)).save(buf, format="WEBP")
+    valid_webp = buf.getvalue()
     with (
         patch("core.vk_upload._convert_webp_to_jpeg", side_effect=RuntimeError("no PIL")),
         pytest.raises(RuntimeError, match="Ошибка конвертации WebP"),
     ):
-        await upload_photo_for_messages(fake_webp, filename="test.webp")
+        await upload_photo_for_messages(valid_webp, filename="test.webp")
 
 
 async def test_purge_stale_attempts_preserves_audit_logs_for_archival(db_session_maker):

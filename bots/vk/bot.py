@@ -174,11 +174,26 @@ vk_bot.labeler.load(pagination_labeler)
 
 @vk_bot.on.private_message()
 async def fallback_handler(message: Message):
-    """Игнорирует произвольные сообщения без команд.
-
-    Бот триггерится только на специальные команды и кнопки из меню.
-    """
+    """Отправляет приветствие на первое сообщение нового пользователя; остальные игнорирует."""
     touch_heartbeat()
+    vk_id = getattr(message, "from_id", None)
+    if not isinstance(vk_id, int) or vk_id <= 0:
+        return
+
+    from core.bot_core import BotCore
+
+    user, is_new = await BotCore.get_or_create_user_with_status(vk_id=vk_id)
+    if not is_new:
+        return
+
+    await BotCore.log_action(
+        user,
+        "first_message",
+        "Первое сообщение пользователя — отправлено приветствие",
+    )
+    departments = await _get_department_names()
+    keyboard = await _main_keyboard_for(vk_id)
+    await message.answer(_main_reply_text(departments), keyboard=keyboard)
 
 
 @vk_bot.on.raw_event("message_reply", dataclass=dict)

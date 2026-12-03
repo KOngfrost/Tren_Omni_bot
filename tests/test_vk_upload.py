@@ -1,6 +1,9 @@
 """Тесты модуля загрузки изображений в сообщения ВКонтакте (core.vk_upload)."""
 
+import io
+
 import pytest
+from PIL import Image
 
 from core.config import settings
 from core.vk_upload import (
@@ -8,11 +11,19 @@ from core.vk_upload import (
     detect_image_type,
     upload_photo_for_messages,
     validate_image_data,
+    validate_image_filename,
 )
 
-SAMPLE_JPEG = b"\xff\xd8\xff\xe0\x00\x10JFIF\x00\x01\x01\x01\x00`\x00`\x00\x00" + b"\x00" * 50
-SAMPLE_PNG = b"\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR\x00\x00\x00\x01" + b"\x00" * 50
-SAMPLE_WEBP = b"RIFF\x24\x00\x00\x00WEBPVP8 \x18\x00\x00\x00" + b"\x00" * 50
+
+def _make_sample_image(fmt: str) -> bytes:
+    buf = io.BytesIO()
+    Image.new("RGB", (2, 2), color=(120, 180, 240)).save(buf, format=fmt)
+    return buf.getvalue()
+
+
+SAMPLE_JPEG = _make_sample_image("JPEG")
+SAMPLE_PNG = _make_sample_image("PNG")
+SAMPLE_WEBP = _make_sample_image("WEBP")
 
 
 def test_detect_image_type():
@@ -47,6 +58,29 @@ def test_validate_image_data():
     # Неподдерживаемый формат
     with pytest.raises(ValueError, match="Недопустимый формат"):
         validate_image_data(b"GIF89a\x01\x00\x01\x00\x80\x00\x00")
+
+    # Вредоносный/поддельный файл с подделанными magic bytes
+    fake_jpeg = b"\xff\xd8\xff\xe0\x00\x10JFIF<script>alert(1)</script>" + b"\x00" * 30
+    with pytest.raises(ValueError, match="повреждён или не является"):
+        validate_image_data(fake_jpeg, filename="banner.jpg")
+
+    # Недопустимое расширение файла, замаскированного под картинку
+    with pytest.raises(ValueError, match="расширение"):
+        validate_image_data(SAMPLE_PNG, filename="shell.php")
+
+
+def test_validate_image_filename():
+    """Проверка правила короткого и понятного имени файла."""
+    assert validate_image_filename("banner_01.jpg") == "banner_01.jpg"
+    assert validate_image_filename("my-photo.png") == "my-photo.png"
+
+    # Слишком длинное имя (> 64 символов)
+    with pytest.raises(ValueError, match="коротким"):
+        validate_image_filename("a" * 65 + ".jpg")
+
+    # Странные символы / пробелы / кириллица
+    with pytest.raises(ValueError, match="понятным"):
+        validate_image_filename("странное имя файла (1)!.jpg")
 
 
 @pytest.mark.asyncio

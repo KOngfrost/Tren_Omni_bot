@@ -197,3 +197,76 @@ def test_audit_log_on_permission_change(
             assert "broadcast=True" in entry.details
 
     asyncio.run(_check_log())
+
+
+def test_department_admin_can_only_create_own_department_admin(
+    web_client: TestClient, db_session_maker
+):
+    """Админ отдела может создавать админа только своего отдела."""
+    import asyncio
+
+    from core.models import Department
+
+    async def _seed() -> tuple[int, int]:
+        async with db_session_maker() as session:
+            d1 = Department(name="Отдел А")
+            d2 = Department(name="Отдел Б")
+            session.add_all([d1, d2])
+            await session.flush()
+
+            u = User(vk_id=7771, full_name="Админ Отдела А")
+            session.add(u)
+            await session.flush()
+
+            adm = Admin(user_id=u.id, role="admin", department_id=d1.id)
+            session.add(adm)
+            await session.flush()
+
+            wu = WebUser(
+                username="dept_a_admin",
+                password_hash=hash_password("DeptSecretPass123!"),
+                role=WebRole.DEPARTMENT_ADMIN,
+                is_active=True,
+                admin_id=adm.id,
+                department_id=d1.id,
+            )
+            session.add(wu)
+            await session.commit()
+            return d1.id, d2.id
+
+    dept_a_id, dept_b_id = asyncio.run(_seed())
+    _login(web_client, "dept_a_admin", "DeptSecretPass123!")
+    admins_page = web_client.get("/admin/admins/")
+    csrf = _extract_csrf(admins_page.text)
+
+    # Попытка создать админа в чужом отделе Б должна быть отклонена
+    resp_other = web_client.post(
+        "/admin/admins/",
+        data={
+            "csrf_token": csrf,
+            "admin_type": "temp",
+            "username": "alien_dept_admin",
+            "password": "ValidPassword123!",
+            "role": "admin",
+            "department_id": str(dept_b_id),
+        },
+        follow_redirects=True,
+    )
+    assert resp_other.status_code == 200
+    assert "только своего отдела" in resp_other.text
+
+    # Создание админа в своём отделе А успешно
+    resp_own = web_client.post(
+        "/admin/admins/",
+        data={
+            "csrf_token": csrf,
+            "admin_type": "temp",
+            "username": "own_dept_admin",
+            "password": "ValidPassword123!",
+            "role": "admin",
+            "department_id": str(dept_a_id),
+        },
+        follow_redirects=True,
+    )
+    assert resp_own.status_code == 200
+    assert "успешно создан" in resp_own.text

@@ -64,24 +64,39 @@ def _parse_post_attachment(raw_post_url: str) -> tuple[str | None, str | None]:
 
 
 MAX_IMAGE_SIZE_BYTES = 10 * 1024 * 1024  # 10 MB limit to prevent OOM DoS
+MAX_BROADCAST_IMAGES = 10  # Лимит вложений VK API на одно сообщение
 
 
-async def _process_image_attachment(image_field: Any) -> tuple[str | None, str | None]:
-    """Загрузить изображение в ВК и вернуть (attachment, error_msg) с валидацией размера."""
-    if not isinstance(image_field, UploadFile) or not image_field.filename:
-        return None, None
-    # Читаем не более MAX_IMAGE_SIZE_BYTES + 1 для защиты от исчерпания памяти (DoS)
-    content = await image_field.read(MAX_IMAGE_SIZE_BYTES + 1)
-    if not content:
-        return None, None
-    if len(content) > MAX_IMAGE_SIZE_BYTES:
-        return None, "Размер изображения превышает максимально допустимый (10 МБ)."
-    try:
-        attachment = await upload_photo_for_messages(content, filename=image_field.filename)
-        return attachment, None
-    except Exception as exc:
-        logger.error("Ошибка загрузки изображения для рассылки: %s", exc)
-        return None, f"Ошибка загрузки изображения: {exc}"
+async def _process_image_attachments(
+    image_fields: list[Any],
+    max_images: int = MAX_BROADCAST_IMAGES,
+) -> tuple[list[str], str | None]:
+    """Загрузить одно или несколько изображений в ВК и вернуть (attachments, error_msg)."""
+    files = [f for f in image_fields if isinstance(f, UploadFile) and f.filename]
+    if not files:
+        return [], None
+    if len(files) > max_images:
+        return [], f"Можно прикрепить не более {max_images} изображений к одной рассылке."
+
+    attachments: list[str] = []
+    for image_field in files:
+        # Читаем не более MAX_IMAGE_SIZE_BYTES + 1 для защиты от исчерпания памяти (DoS)
+        content = await image_field.read(MAX_IMAGE_SIZE_BYTES + 1)
+        if not content:
+            continue
+        if len(content) > MAX_IMAGE_SIZE_BYTES:
+            return [], (
+                f"Размер изображения '{image_field.filename}' превышает максимально допустимый (10 МБ)."
+            )
+        try:
+            attachment = await upload_photo_for_messages(
+                content, filename=image_field.filename or "image.jpg"
+            )
+            attachments.append(attachment)
+        except Exception as exc:
+            logger.error("Ошибка загрузки изображения для рассылки: %s", exc)
+            return [], f"Ошибка загрузки изображения: {exc}"
+    return attachments, None
 
 
 @router.get("/")
@@ -171,12 +186,16 @@ async def broadcast_send(request: Request, user: dict = Depends(require_writer))
             request.session["flash_error"] = post_err
             return RedirectResponse(url="/broadcast/", status_code=303)
 
-        photo_attachment, photo_err = await _process_image_attachment(form.get("image"))
+        max_images = MAX_BROADCAST_IMAGES - (1 if post_attachment else 0)
+        photo_attachments, photo_err = await _process_image_attachments(
+            form.getlist("image"),
+            max_images=max_images,
+        )
         if photo_err:
             request.session["flash_error"] = photo_err
             return RedirectResponse(url="/broadcast/", status_code=303)
 
-        attachments = [att for att in (post_attachment, photo_attachment) if att]
+        attachments = [att for att in [post_attachment, *photo_attachments] if att]
         attachment_str = ",".join(attachments) if attachments else None
 
         # Валидация наличия контента (текст ИЛИ вложение)

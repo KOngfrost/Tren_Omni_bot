@@ -15,7 +15,11 @@
 from __future__ import annotations
 
 import asyncio
+import io
 import logging
+import re
+
+from PIL import Image, UnidentifiedImageError
 
 from core.config import settings
 from core.vk_client import VK_API_VERSION, get_vk_client
@@ -23,7 +27,11 @@ from core.vk_client import VK_API_VERSION, get_vk_client
 logger = logging.getLogger(__name__)
 
 MAX_IMAGE_SIZE_BYTES = 50 * 1024 * 1024  # 50 МБ
+MAX_IMAGE_FILENAME_LENGTH = 64
 ALLOWED_MIME_TYPES = frozenset({"image/jpeg", "image/png", "image/webp"})
+ALLOWED_IMAGE_EXTENSIONS = frozenset({".jpg", ".jpeg", ".png", ".webp"})
+_SAFE_FILENAME_RE = re.compile(r"^[A-Za-z0-9._-]+$")
+_SUSPICIOUS_MARKERS = (b"<script", b"<svg", b"<?php", b"<!doctype html", b"<html")
 
 GET_MESSAGES_UPLOAD_SERVER_URL = "https://api.vk.com/method/photos.getMessagesUploadServer"
 SAVE_MESSAGES_PHOTO_URL = "https://api.vk.com/method/photos.saveMessagesPhoto"
@@ -55,19 +63,70 @@ def detect_image_type(data: bytes) -> str | None:
     return None
 
 
-def validate_image_data(data: bytes, filename: str | None = None) -> str:
-    """Проверить размер и сигнатуру изображения. Возвращает валидный MIME-тип.
+def validate_image_filename(filename: str | None) -> str:
+    """Проверить, что имя файла короткое, понятное и имеет допустимое расширение."""
+    if not filename:
+        return "image.jpg"
+    if "/" in filename or "\\" in filename:
+        raise ValueError("Имя файла не должно содержать пути к папкам.")
+    if len(filename) > MAX_IMAGE_FILENAME_LENGTH:
+        raise ValueError(
+            "Имя файла слишком длинное (максимум 64 символа). "
+            "Имя должно быть коротким и понятным, например: banner.jpg."
+        )
+    if filename.startswith(".") or not _SAFE_FILENAME_RE.match(filename):
+        raise ValueError(
+            "Имя файла должно быть коротким и понятным: используйте только латинские буквы, "
+            "цифры, '-', '_' и точку без пробелов и спецсимволов (например: banner_01.jpg)."
+        )
+    if "." in filename:
+        ext = "." + filename.rsplit(".", 1)[-1].lower()
+        if ext not in ALLOWED_IMAGE_EXTENSIONS:
+            raise ValueError(
+                "Недопустимое расширение файла. Разрешены только .jpg, .jpeg, .png и .webp."
+            )
+    return filename
 
-    Вызывает ValueError при нарушении ограничений.
+
+def validate_image_data(data: bytes, filename: str | None = None) -> str:
+    """Проверить размер, имя, сигнатуру и реальную структуру изображения.
+
+    Вызывает ValueError при нарушении ограничений или подозрении на подмену файла.
     """
     if not data:
         raise ValueError("Файл пуст.")
     if len(data) > MAX_IMAGE_SIZE_BYTES:
         raise ValueError("Размер файла превышает допустимый лимит 50 МБ.")
 
+    if filename is not None:
+        validate_image_filename(filename)
+
     mime_type = detect_image_type(data)
     if not mime_type or mime_type not in ALLOWED_MIME_TYPES:
         raise ValueError("Недопустимый формат файла. Поддерживаются только JPEG, PNG и WEBP.")
+
+    head_lower = data[:4096].lower()
+    if any(marker in head_lower for marker in _SUSPICIOUS_MARKERS):
+        raise ValueError(
+            "Файл повреждён или не является безопасным изображением (обнаружены недопустимые теги)."
+        )
+
+    try:
+        with Image.open(io.BytesIO(data)) as img:
+            img.verify()
+        with Image.open(io.BytesIO(data)) as img:
+            img.load()
+    except (
+        Image.DecompressionBombError,
+        UnidentifiedImageError,
+        OSError,
+        SyntaxError,
+        ValueError,
+    ):
+        raise ValueError(
+            "Файл повреждён или не является корректным изображением (возможна подмена содержимого)."
+        ) from None
+
     return mime_type
 
 

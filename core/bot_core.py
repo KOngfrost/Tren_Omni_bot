@@ -35,7 +35,8 @@ async def get_admin_scope_for_vk_id(session: AsyncSession, vk_id: int) -> tuple[
 
 class BotCore:
     @staticmethod
-    async def get_or_create_user(vk_id: int) -> User:
+    async def get_or_create_user_with_status(vk_id: int) -> tuple[User, bool]:
+        """Получить или создать пользователя по vk_id и вернуть признак нового пользователя."""
         from core.vk_client import fetch_vk_user_name
 
         async with async_session_maker() as session:
@@ -47,7 +48,7 @@ class BotCore:
                     if name:
                         db_user.full_name = name
                 await session.commit()
-                return db_user
+                return db_user, False
             name = await fetch_vk_user_name(vk_id)
             db_user = User(vk_id=vk_id, full_name=name)
             session.add(db_user)
@@ -62,12 +63,13 @@ class BotCore:
                     raise RuntimeError(
                         f"Не удалось получить пользователя vk_id={vk_id} после race condition"
                     ) from None
-                # Внимание: сессия закрывается до возврата db_user. Если expire_on_commit=False уже стоит в sessionmaker,
-                # это ОК для скалярных атрибутов, но lazy-связи будут недоступны вне сессии.
-                return db_user
-            # Внимание: сессия закрывается до возврата db_user. Если expire_on_commit=False уже стоит в sessionmaker,
-            # это ОК для скалярных атрибутов, но lazy-связи будут недоступны вне сессии.
-            return db_user
+                return db_user, False
+            return db_user, True
+
+    @staticmethod
+    async def get_or_create_user(vk_id: int) -> User:
+        user, _ = await BotCore.get_or_create_user_with_status(vk_id)
+        return user
 
     @staticmethod
     def is_tech_admin_vk_id(vk_id: int | None) -> bool:

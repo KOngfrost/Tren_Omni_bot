@@ -353,3 +353,37 @@ def test_broadcast_no_emojis_in_messages_and_ui(
     clean_succ = re.sub(r"<svg[\s\S]*?</svg>", "", succ_resp.text)
     assert not emoji_pattern.search(clean_succ)
     assert "Рассылка успешно сформирована" in clean_succ
+
+
+def test_broadcast_send_with_multiple_images(
+    web_client: TestClient, setup_users_and_admins, monkeypatch
+):
+    """Проверка отправки рассылки с несколькими изображениями."""
+    from unittest.mock import AsyncMock
+
+    mock_upload = AsyncMock(side_effect=["photo-207038317_1001", "photo-207038317_1002"])
+    monkeypatch.setattr("web.routes.broadcast.upload_photo_for_messages", mock_upload)
+    monkeypatch.setattr("core.services.broadcast_service.fire_outbox_delivery", lambda: None)
+    csrf = _login_superadmin(web_client)
+
+    fake_img_1 = b"\xff\xd8\xff\xe0\x00\x10JFIF" + b"\x00" * 20
+    fake_img_2 = b"\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR" + b"\x00" * 20
+    resp = web_client.post(
+        "/broadcast/send",
+        data={
+            "count": "2",
+            "text": "Несколько фото",
+            "csrf_token": csrf,
+        },
+        files=[
+            ("image", ("photo_1.jpg", fake_img_1, "image/jpeg")),
+            ("image", ("photo_2.png", fake_img_2, "image/png")),
+        ],
+        follow_redirects=True,
+    )
+    assert resp.status_code == 200
+    assert (
+        "Рассылка успешно сформирована! Поставлено в очередь отправки: 2 пользователей."
+        in resp.text
+    )
+    assert mock_upload.await_count == 2

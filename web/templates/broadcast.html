@@ -77,7 +77,7 @@
 
             <div class="form-group" style="margin-bottom: 16px;">
                 <label for="broadcast-image" class="form-label" style="display: block; margin-bottom: 6px; font-weight: 600;">
-                    Прикрепить изображение (необязательно):
+                    Прикрепить изображения (необязательно):
                 </label>
                 <input
                     type="file"
@@ -85,17 +85,19 @@
                     name="image"
                     class="form-input"
                     accept="image/jpeg,image/png,image/webp"
+                    multiple
                     style="width: 100%; padding: 6px;"
                 >
-                <div style="font-size: 11px; color: var(--text-tertiary); margin-top: 4px;">
-                    Форматы: JPG, PNG, WEBP. Максимальный размер: 50 МБ.
+                <div style="font-size: 11px; color: var(--text-tertiary); margin-top: 4px; line-height: 1.45;">
+                    Форматы: JPG, PNG, WEBP. До 10 изображений, до 10 МБ каждое (суммарно до 30 МБ).<br>
+                    <strong>Правило имени файла:</strong> название должно быть коротким и понятным (до 64 символов, только латинские буквы, цифры, «-» и «_», без пробелов и спецсимволов, например: <code>banner_01.jpg</code>).
                 </div>
-                <div id="image-preview-container" style="display: none; margin-top: 10px; align-items: center; gap: 12px; background: var(--bg-secondary); padding: 8px; border-radius: 6px;">
-                    <img id="image-preview" src="" alt="Предпросмотр изображения" style="max-width: 100px; max-height: 70px; border-radius: 4px; object-fit: cover; border: 1px solid var(--border-color);">
-                    <div style="overflow: hidden; flex: 1;">
-                        <div id="image-filename" style="font-size: 12px; font-weight: 600; color: var(--text-primary); word-break: break-all;"></div>
+                <div id="image-name-warning" style="display: none; margin-top: 6px; padding: 6px 10px; border-radius: 6px; background: #fee2e2; color: #991b1b; font-size: 12px;"></div>
+                <div id="image-preview-container" style="display: none; margin-top: 10px; flex-direction: column; gap: 8px; background: var(--bg-secondary); padding: 8px; border-radius: 6px;">
+                    <div id="image-preview-list" style="display: flex; flex-wrap: wrap; gap: 8px;"></div>
+                    <div>
                         <button type="button" id="btn-remove-image" class="btn btn-secondary" style="margin-top: 4px; padding: 2px 8px; font-size: 11px;">
-                            Удалить изображение
+                            Удалить изображения
                         </button>
                     </div>
                 </div>
@@ -228,9 +230,10 @@
     var postUrlInput = document.getElementById('broadcast-post-url');
     var imageInput = document.getElementById('broadcast-image');
     var imagePreviewContainer = document.getElementById('image-preview-container');
-    var imagePreview = document.getElementById('image-preview');
-    var imageFilename = document.getElementById('image-filename');
+    var imagePreviewList = document.getElementById('image-preview-list');
+    var imageNameWarning = document.getElementById('image-name-warning');
     var btnRemoveImage = document.getElementById('btn-remove-image');
+    var safeFileNameRe = /^[A-Za-z0-9._-]+$/;
     var excludedIdsInput = document.getElementById('excluded-ids-input');
     var selectAllCheckbox = document.getElementById('select-all');
     var recipientSearchContainer = document.getElementById('recipient-search-container');
@@ -248,32 +251,65 @@
         });
     }
 
+    function clearImageSelection() {
+        if (imageInput) imageInput.value = '';
+        if (imagePreviewContainer) imagePreviewContainer.style.display = 'none';
+        if (imagePreviewList) imagePreviewList.innerHTML = '';
+        if (imageNameWarning) {
+            imageNameWarning.style.display = 'none';
+            imageNameWarning.textContent = '';
+        }
+    }
+
     if (imageInput) {
         imageInput.addEventListener('change', function() {
-            if (imageInput.files && imageInput.files[0]) {
-                var file = imageInput.files[0];
-                if (imageFilename) imageFilename.textContent = file.name;
-                var reader = new FileReader();
-                reader.onload = function(e) {
-                    if (imagePreview) imagePreview.src = e.target.result;
-                    if (imagePreviewContainer) imagePreviewContainer.style.display = 'flex';
-                };
-                reader.readAsDataURL(file);
+            if (imagePreviewList) imagePreviewList.innerHTML = '';
+            if (imageNameWarning) {
+                imageNameWarning.style.display = 'none';
+                imageNameWarning.textContent = '';
+            }
+            if (imageInput.files && imageInput.files.length > 0) {
+                var badNames = [];
+                if (imageInput.files.length > 10) {
+                    badNames.push('Выбрано более 10 изображений (лимит VK — до 10).');
+                }
+                for (var i = 0; i < imageInput.files.length; i++) {
+                    (function(file) {
+                        if (file.name.length > 64 || !safeFileNameRe.test(file.name) || file.name.charAt(0) === '.') {
+                            badNames.push('Некорректное имя файла «' + file.name + '»: используйте короткое понятное имя на латинице (до 64 символов, без пробелов и спецсимволов, например banner_01.jpg).');
+                        }
+                        var card = document.createElement('div');
+                        card.style.cssText = 'display:flex;flex-direction:column;align-items:center;max-width:110px;gap:4px;';
+                        var img = document.createElement('img');
+                        img.alt = 'Предпросмотр';
+                        img.style.cssText = 'max-width:100px;max-height:70px;border-radius:4px;object-fit:cover;border:1px solid var(--border-color);';
+                        var nameEl = document.createElement('div');
+                        nameEl.textContent = file.name;
+                        nameEl.style.cssText = 'font-size:11px;color:var(--text-primary);word-break:break-all;text-align:center;';
+                        card.appendChild(img);
+                        card.appendChild(nameEl);
+                        if (imagePreviewList) imagePreviewList.appendChild(card);
+
+                        var reader = new FileReader();
+                        reader.onload = function(e) {
+                            img.src = e.target.result;
+                        };
+                        reader.readAsDataURL(file);
+                    })(imageInput.files[i]);
+                }
+                if (badNames.length > 0 && imageNameWarning) {
+                    imageNameWarning.textContent = badNames[0];
+                    imageNameWarning.style.display = 'block';
+                }
+                if (imagePreviewContainer) imagePreviewContainer.style.display = 'flex';
             } else {
-                if (imagePreviewContainer) imagePreviewContainer.style.display = 'none';
-                if (imagePreview) imagePreview.src = '';
-                if (imageFilename) imageFilename.textContent = '';
+                clearImageSelection();
             }
         });
     }
 
     if (btnRemoveImage) {
-        btnRemoveImage.addEventListener('click', function() {
-            if (imageInput) imageInput.value = '';
-            if (imagePreviewContainer) imagePreviewContainer.style.display = 'none';
-            if (imagePreview) imagePreview.src = '';
-            if (imageFilename) imageFilename.textContent = '';
-        });
+        btnRemoveImage.addEventListener('click', clearImageSelection);
     }
 
     function updateCounterAndHiddenInput() {

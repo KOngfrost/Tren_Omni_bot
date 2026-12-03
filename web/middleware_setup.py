@@ -23,7 +23,7 @@ from web.security.middleware import (
 from web.security.session_store import RedisSessionMiddleware
 
 logger = logging.getLogger(__name__)
-REQUEST_MAX_BODY_SIZE = 15 * 1024 * 1024
+REQUEST_MAX_BODY_SIZE = 30 * 1024 * 1024
 SKIP_MIDDLEWARE_PREFIXES = (
     "/static/",
     "/health",

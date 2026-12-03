@@ -337,11 +337,13 @@
                 <input type="password" id="password" name="password" autocomplete="new-password" minlength="8" placeholder="Минимум 8 символов (или пусто для генерации)">
             </div>
             <div class="form-group">
-                <label for="department_id">Отдел (опционально)</label>
+                <label for="department_id">
+                    {% if user.role in ['SUPERADMIN', 'superadmin'] %}Отдел (опционально){% else %}Отдел (только ваш отдел){% endif %}
+                </label>
                 <select id="department_id" name="department_id">
                     {% if user.role in ['SUPERADMIN', 'superadmin'] %}<option value="">— Без привязки / Все отделы —</option>{% endif %}
                     {% for d in departments %}
-                    <option value="{{ d.id }}" {% if selected_dept_id == d.id %}selected{% endif %}>{{ d.name }}</option>
+                    <option value="{{ d.id }}" {% if selected_dept_id == d.id or user.role not in ['SUPERADMIN', 'superadmin'] %}selected{% endif %}>{{ d.name }}</option>
                     {% endfor %}
                 </select>
             </div>
