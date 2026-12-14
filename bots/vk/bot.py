@@ -184,6 +184,13 @@ async def fallback_handler(message: Message):
 
     user, is_new = await BotCore.get_or_create_user_with_status(vk_id=vk_id)
     if not is_new:
+        # Обычный текст от зарегистрированного студента: предлагаем продолжить диалог
+        # по его активной заявке, чтобы сообщение не потерялось.
+        text = (getattr(message, "text", None) or "").strip()
+        if text:
+            from bots.vk.handlers.student import _prompt_continue_active_ticket
+
+            await _prompt_continue_active_ticket(message, vk_id, text)
         return
 
     await BotCore.log_action(

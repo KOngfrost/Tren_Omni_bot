@@ -76,6 +76,29 @@ async def get_user_tickets(
         )
 
 
+async def get_active_user_tickets_with_numbers(
+    vk_id: int,
+    limit: int = 6,
+) -> list[tuple[Ticket, int]]:
+    """Получить активные неанонимные заявки студента вместе с их локальными номерами."""
+    excluded = COMPLETED_STATUSES | {TicketStatus.ANONYMOUS}
+    async with async_session_maker() as session:
+        repo = TicketRepository(session)
+        tickets = await repo.list_active_for_dialogue(
+            vk_id,
+            excluded_statuses=excluded,
+            limit=limit,
+        )
+        if not tickets:
+            return []
+        mapping = await repo.mapping_for_user(vk_id)
+        return [
+            (ticket, mapping.get(ticket.id, idx + 1))
+            for idx, ticket in enumerate(tickets)
+            if ticket.id is not None
+        ]
+
+
 async def get_user_ticket_by_id(vk_id: int, ticket_id: int) -> Ticket | None:
     """Получить заявку конкретного пользователя по глобальному ticket_id с проверкой владельца."""
     async with async_session_maker() as session:
@@ -222,6 +245,7 @@ __all__ = [
     "find_knowledge_entry",
     "format_ticket_details",
     "format_ticket_list",
+    "get_active_user_tickets_with_numbers",
     "get_ticket_messages",
     "get_user_ticket_by_id",
     "get_user_ticket_by_local_number",

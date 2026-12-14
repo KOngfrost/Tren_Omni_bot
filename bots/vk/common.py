@@ -29,6 +29,8 @@ class TicketStates(BaseStateGroup):
     WAITING_DEPARTMENT = "waiting_department"
     WAITING_DESCRIPTION = "waiting_description"
     WAITING_IDENTITY_CHOICE = "waiting_identity_choice"
+    WAITING_CONTINUE_CONFIRM = "waiting_continue_confirm"
+    WAITING_CONTINUE_SELECT = "waiting_continue_select"
 
 
 class PartnershipStates(BaseStateGroup):

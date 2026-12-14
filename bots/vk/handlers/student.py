@@ -32,6 +32,8 @@ from bots.vk.keyboards import (
     build_admin_keyboard,
     build_anonymous_choice_keyboard,
     build_cancel_keyboard,
+    build_continue_confirm_keyboard,
+    build_continue_select_keyboard,
     build_knowledge_suggest_keyboard,
     build_ticket_department_keyboard,
     build_tickets_keyboard,
@@ -64,6 +66,7 @@ from core.ticket_service import (
     find_knowledge_entry,
     format_ticket_details,
     format_ticket_list,
+    get_active_user_tickets_with_numbers,
     get_ticket_messages,
     get_user_ticket_local_number,
     get_user_tickets,
@@ -118,6 +121,8 @@ async def start_handler(message: Message):
 @student_labeler.private_message(state=TicketStates.WAITING_DEPARTMENT, text=COMMANDS_CANCEL)
 @student_labeler.private_message(state=TicketStates.WAITING_DESCRIPTION, text=COMMANDS_CANCEL)
 @student_labeler.private_message(state=TicketStates.WAITING_IDENTITY_CHOICE, text=COMMANDS_CANCEL)
+@student_labeler.private_message(state=TicketStates.WAITING_CONTINUE_CONFIRM, text=COMMANDS_CANCEL)
+@student_labeler.private_message(state=TicketStates.WAITING_CONTINUE_SELECT, text=COMMANDS_CANCEL)
 @student_labeler.private_message(state=PartnershipStates.WAITING_PROPOSAL, text=COMMANDS_CANCEL)
 @student_labeler.private_message(state=ReportStates.WAITING_TYPE, text=COMMANDS_CANCEL)
 @student_labeler.private_message(state=ReportStates.WAITING_DATE, text=COMMANDS_CANCEL)
@@ -281,6 +286,200 @@ async def ticket_reply_handler(message: Message):
         f"⭕️ Заявка #{parsed_id} не найдена среди ваших заявок.",
         keyboard=await _main_keyboard_for(message.from_id),
     )
+
+
+_CONTINUE_ACCEPT_WORDS = {"да", "да, отправить", "отправить", "продолжить"}
+_CONTINUE_DECLINE_WORDS = {"нет", "не надо", "не отправлять", "никакой"}
+_CONTINUE_SELECT_RE = re.compile(r"(?i)^(?:Заявка\s*#?|#)?(\d+)$")
+
+
+async def _submit_continued_ticket_message(
+    message: Message,
+    ticket_id: int,
+    local_num: int,
+    pending_text: str,
+) -> None:
+    """Отправить сохранённое сообщение студента в выбранную заявку и сбросить FSM."""
+    from bots.vk.bot import vk_bot
+
+    result = await add_student_reply(ticket_id, message.from_id, pending_text)
+    await vk_bot.state_dispenser.delete(message.from_id)
+    if result is None:
+        await message.answer(
+            "Заявка не найдена или ответ в неё недоступен.",
+            keyboard=await _main_keyboard_for(message.from_id),
+        )
+        return
+    await message.answer(
+        f"Сообщение добавлено к заявке #{local_num}.\n"
+        "Ответственный отдел уведомлён, статус обновлён.",
+        keyboard=build_tickets_keyboard([local_num]),
+    )
+
+
+async def _prompt_continue_active_ticket(message: Message, vk_id: int, text: str) -> bool:
+    """Проверить активные заявки студента и предложить продолжить диалог.
+
+    Возвращает True, если найдена хотя бы одна активная неанонимная заявка
+    и пользователю отправлен запрос подтверждения или выбора заявки.
+    """
+    active_items = await get_active_user_tickets_with_numbers(vk_id, limit=6)
+    if not active_items:
+        return False
+
+    from bots.vk.bot import vk_bot
+
+    if len(active_items) == 1:
+        ticket, local_num = active_items[0]
+        topic = (ticket.topic or "Без темы").strip()
+        status = status_label(ticket.status)
+        preview = text if len(text) <= 200 else f"{text[:197]}..."
+        await vk_bot.state_dispenser.set(
+            vk_id,
+            TicketStates.WAITING_CONTINUE_CONFIRM,
+            pending_text=text,
+            ticket_id=ticket.id,
+            local_num=local_num,
+        )
+        await message.answer(
+            f"У вас есть активная заявка #{local_num} («{topic}», статус: {status}).\n\n"
+            "Хотите продолжить диалог по ней и отправить это сообщение администратору?\n"
+            f"«{preview}»",
+            keyboard=build_continue_confirm_keyboard(),
+        )
+        return True
+
+    lines: list[str] = []
+    choices: list[dict[str, int]] = []
+    local_nums: list[int] = []
+    for ticket, local_num in active_items:
+        if ticket.id is None:
+            continue
+        dept = ticket.department.name if ticket.department else "Без отдела"
+        topic = (ticket.topic or "Без темы").strip()
+        status = status_label(ticket.status)
+        lines.append(f"#{local_num} - {dept} - {topic} ({status})")
+        choices.append({"local_num": local_num, "ticket_id": ticket.id})
+        local_nums.append(local_num)
+
+    if not choices:
+        return False
+
+    await vk_bot.state_dispenser.set(
+        vk_id,
+        TicketStates.WAITING_CONTINUE_SELECT,
+        pending_text=text,
+        choices=choices,
+    )
+    await message.answer(
+        "У вас несколько активных заявок:\n\n"
+        + "\n".join(lines)
+        + "\n\nВыберите заявку, чтобы продолжить диалог и отправить сообщение администратору, "
+        "или нажмите «Отмена».",
+        keyboard=build_continue_select_keyboard(local_nums),
+    )
+    return True
+
+
+@student_labeler.private_message(state=TicketStates.WAITING_CONTINUE_CONFIRM)
+async def ticket_continue_confirm_handler(message: Message) -> None:
+    """Обработать подтверждение или отказ от отправки сообщения в активную заявку."""
+    touch_heartbeat()
+    from bots.vk.bot import vk_bot
+
+    text = (message.text or "").strip()
+    lowered = text.lower()
+    if lowered in [c.lower() for c in COMMANDS_CANCEL] or lowered in _CONTINUE_DECLINE_WORDS:
+        await vk_bot.state_dispenser.delete(message.from_id)
+        await message.answer(
+            "Хорошо, сообщение не отправлено.",
+            keyboard=await _main_keyboard_for(message.from_id),
+        )
+        return
+
+    state_peer = await vk_bot.state_dispenser.get(message.from_id)
+    payload = state_peer.payload if state_peer else {}
+    pending_text = str(payload.get("pending_text") or "").strip()
+    ticket_id = payload.get("ticket_id")
+    local_num = payload.get("local_num")
+
+    if not pending_text or not isinstance(ticket_id, int) or not isinstance(local_num, int):
+        await vk_bot.state_dispenser.delete(message.from_id)
+        await message.answer(
+            "Сессия подтверждения истекла. Напишите сообщение заново или используйте «Ответ #N: текст».",
+            keyboard=await _main_keyboard_for(message.from_id),
+        )
+        return
+
+    if lowered in _CONTINUE_ACCEPT_WORDS:
+        await _submit_continued_ticket_message(message, ticket_id, local_num, pending_text)
+        return
+
+    await message.answer(
+        f"Выберите «Да, отправить», чтобы добавить сообщение к заявке #{local_num}, или нажмите «Нет».",
+        keyboard=build_continue_confirm_keyboard(),
+    )
+
+
+@student_labeler.private_message(state=TicketStates.WAITING_CONTINUE_SELECT)
+async def ticket_continue_select_handler(message: Message) -> None:
+    """Обработать выбор активной заявки при наличии нескольких открытых обращений."""
+    touch_heartbeat()
+    from bots.vk.bot import vk_bot
+
+    text = (message.text or "").strip()
+    lowered = text.lower()
+    if lowered in [c.lower() for c in COMMANDS_CANCEL] or lowered in _CONTINUE_DECLINE_WORDS:
+        await vk_bot.state_dispenser.delete(message.from_id)
+        await message.answer(
+            "Хорошо, сообщение не отправлено.",
+            keyboard=await _main_keyboard_for(message.from_id),
+        )
+        return
+
+    state_peer = await vk_bot.state_dispenser.get(message.from_id)
+    payload = state_peer.payload if state_peer else {}
+    pending_text = str(payload.get("pending_text") or "").strip()
+    choices = payload.get("choices") or []
+
+    if not pending_text or not isinstance(choices, list) or not choices:
+        await vk_bot.state_dispenser.delete(message.from_id)
+        await message.answer(
+            "Сессия выбора заявки истекла. Напишите сообщение заново или используйте «Ответ #N: текст».",
+            keyboard=await _main_keyboard_for(message.from_id),
+        )
+        return
+
+    local_nums = [
+        int(item["local_num"])
+        for item in choices
+        if isinstance(item, dict) and isinstance(item.get("local_num"), int)
+    ]
+    match = _CONTINUE_SELECT_RE.match(text)
+    if match is None:
+        await message.answer(
+            "Выберите одну из активных заявок на клавиатуре ниже или нажмите «Отмена».",
+            keyboard=build_continue_select_keyboard(local_nums),
+        )
+        return
+
+    parsed_num = int(match.group(1))
+    chosen = next(
+        (
+            item
+            for item in choices
+            if isinstance(item, dict) and item.get("local_num") == parsed_num
+        ),
+        None,
+    )
+    if chosen is None or not isinstance(chosen.get("ticket_id"), int):
+        await message.answer(
+            f"Заявка #{parsed_num} не найдена среди активных. Выберите вариант на клавиатуре или нажмите «Отмена».",
+            keyboard=build_continue_select_keyboard(local_nums),
+        )
+        return
+
+    await _submit_continued_ticket_message(message, chosen["ticket_id"], parsed_num, pending_text)
 
 
 async def _start_ticket_flow(

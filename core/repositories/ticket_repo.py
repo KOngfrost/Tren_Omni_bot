@@ -44,6 +44,32 @@ class TicketRepository:
             stmt = stmt.where(Ticket.status.not_in(completed_statuses))
         return list(await self.session.scalars(stmt))
 
+    async def list_active_for_dialogue(
+        self,
+        vk_id: int,
+        *,
+        excluded_statuses: set[TicketStatus],
+        limit: int = 10,
+    ) -> list[Ticket]:
+        """Вернуть активные неанонимные заявки студента в порядке свежести."""
+        stmt = (
+            select(Ticket)
+            .join(User, Ticket.user_id == User.id)
+            .options(selectinload(Ticket.department), selectinload(Ticket.user))
+            .where(
+                User.vk_id == vk_id,
+                Ticket.is_anonymous.is_(False),
+                Ticket.status.not_in(excluded_statuses),
+            )
+            .order_by(
+                Ticket.updated_at.desc().nullslast(),
+                Ticket.created_at.desc(),
+                Ticket.id.desc(),
+            )
+            .limit(limit)
+        )
+        return list(await self.session.scalars(stmt))
+
     async def get_for_user(self, vk_id: int, ticket_id: int) -> Ticket | None:
         stmt = (
             select(Ticket)

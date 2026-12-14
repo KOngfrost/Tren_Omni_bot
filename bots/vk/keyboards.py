@@ -234,6 +234,23 @@ def build_tickets_keyboard(
     return _format_keyboard(rows, one_time=True)
 
 
+def build_continue_confirm_keyboard() -> str:
+    """Клавиатура подтверждения продолжения диалога по активной заявке."""
+    rows: list[list[tuple[str, str]]] = [
+        [("Да, отправить", "positive"), ("Нет", "secondary")],
+        [("Отмена", "negative")],
+    ]
+    return _format_keyboard(rows, one_time=True)
+
+
+def build_continue_select_keyboard(local_nums: list[int]) -> str:
+    """Клавиатура выбора активной заявки для продолжения диалога."""
+    buttons: list[tuple[str, str]] = [(f"Заявка #{num}", "secondary") for num in local_nums[:6]]
+    rows = _chunk_buttons(buttons, 2)
+    rows.append([("Отмена", "negative")])
+    return _format_keyboard(rows, one_time=True)
+
+
 def build_faq_departments_keyboard(departments: list[str]) -> str:
     """Клавиатура выбора отдела для просмотра частых вопросов."""
     dept_buttons: list[tuple[str, str]] = [
