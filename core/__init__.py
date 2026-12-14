@@ -60,7 +60,7 @@ def _resolve_project_version() -> str:  # noqa: C901
         pass
 
     # 5. Фоллбэк
-    return "1.0.0"
+    return "1.0.4"
 
 
 __version__ = _resolve_project_version()

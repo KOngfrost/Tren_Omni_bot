@@ -1,4 +1,4 @@
-# Student Support Platform v1.0.0 🎓
+# Student Support Platform v1.0.4 🎓
 
 [![CI](https://img.shields.io/badge/CI-GitHub%20Actions-2088FF?logo=githubactions&logoColor=white)](.github/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
@@ -211,5 +211,5 @@ pip-compile --generate-hashes --resolver=backtracking --pip-args="--python-versi
 Исходный код распространяется под свободной и открытой лицензией **[MIT](LICENSE)**.  
 Вы можете свободно использовать, модифицировать и разворачивать систему в своей организации.
 
-*Версия выпуска 1.0.0.*
+*Версия выпуска 1.0.4.*
 

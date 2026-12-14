@@ -86,7 +86,7 @@ func LoadConfig() *Config {
 		TelegramAdminID:  tgAdminID,
 		TwoFactorEnabled: twoFactorEnabled,
 		CORSOrigins:      corsOrigins,
-		AppVersion:       getEnv("APP_VERSION", "1.0.0"),
+		AppVersion:       getEnv("APP_VERSION", "1.0.4"),
 		AppEnv:           appEnv,
 	}
 }
